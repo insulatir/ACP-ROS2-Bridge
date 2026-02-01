@@ -31,4 +31,29 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SystemStatus.msg"
 )
 
+add_executable(spine_node src/spine_node.cpp)
+target_include_directories(spine_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
+ament_target_dependencies(spine_node
+  rclcpp
+  rclcpp_lifecycle
+)
+
+rosidl_get_typesupport_target(cpp_typesupport_target "${PROJECT_NAME}" "rosidl_typesupport_cpp")
+target_link_libraries(spine_node "${cpp_typesupport_target}")
+
+target_include_directories(spine_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
+# 설치 규칙
+install(TARGETS
+  spine_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()
