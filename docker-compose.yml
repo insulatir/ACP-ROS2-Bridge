@@ -1,0 +1,13 @@
+services:
+  acp-bridge:
+    build: .
+    container_name: acp_bridge_env
+    volumes:
+      - .:/ros2_ws/src/acp_ros2_bridge
+    network_mode: host
+    ipc: host
+    tty: true
+    stdin_open: true
+    environment:
+      - DISPLAY=host.docker.internal:0.0  # 윈도우용 설정
+      - QT_X11_NO_MITSHM=1
