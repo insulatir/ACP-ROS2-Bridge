@@ -7,6 +7,7 @@
 #include "acp_ros2_bridge/msg/system_status.hpp"
 #include "lifecycle_msgs/msg/state.hpp"
 #include "lifecycle_msgs/msg/transition.hpp"
+#include "geometry_msgs/msg/twist.hpp"
 
 namespace acp_bridge {
 
@@ -33,6 +34,7 @@ private:
   rclcpp_lifecycle::LifecyclePublisher<acp_ros2_bridge::msg::SystemStatus>::SharedPtr status_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::Time last_heartbeat_time_; // 마지막으로 명령을 받은 시간
+  rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::Twist>::SharedPtr vel_pub_;
 
   const double MIN_RELIABILITY = 0.7;
   const rclcpp::Duration WATCHDOG_TIMEOUT = rclcpp::Duration(0, 500000000); // 0.5초 (500ms)

@@ -6,115 +6,111 @@ SpineNode::SpineNode(const std::string & node_name, const rclcpp::NodeOptions & 
 : rclcpp_lifecycle::LifecycleNode(node_name, options) {}
 
 SpineNode::CallbackReturn SpineNode::on_configure(const rclcpp_lifecycle::State &) {
-    RCLCPP_INFO(get_logger(), "Configuring ACP Spine Node...");
+    RCLCPP_INFO(get_logger(), "Configuring Spine...");
     
-    // 1. 구독자 생성
+    // 1. Brain 명령 수신
     command_sub_ = this->create_subscription<acp_ros2_bridge::msg::ACPCommand>(
         "acp_command", 10, std::bind(&SpineNode::command_callback, this, std::placeholders::_1));
         
-    // 2. 발행자 생성 (아직 활성화 안 됨)
+    // 2. 시스템 상태 보고
     status_pub_ = this->create_publisher<acp_ros2_bridge::msg::SystemStatus>("system_status", 10);
     
-    // *주의: 여기서 타이머를 만들지 않습니다. 활성화될 때 만듭니다.*
+    // 3. [추가] 거북이 제어 (운동 신경)
+    vel_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("/turtle1/cmd_vel", 10);
 
     return CallbackReturn::SUCCESS;
 }
 
 SpineNode::CallbackReturn SpineNode::on_activate(const rclcpp_lifecycle::State &) {
-    RCLCPP_INFO(get_logger(), "Activating Spine: Safety Filter Online.");
-    
-    // 1. 발행자 활성화 (필수)
+    RCLCPP_INFO(get_logger(), "Activating Spine: Motor Link Established.");
     status_pub_->on_activate();
+    vel_pub_->on_activate(); // [추가] 운동 신경 활성화
     
-    // 2. 생존 신고 시간 초기화
     last_heartbeat_time_ = this->now();
-    
-    // 3. 통합 타이머 시작 (0.1초 주기)
-    // - 이 타이머 안에서 '감시(Watchdog)'와 '상태 보고(Status)'를 모두 수행합니다.
     timer_ = this->create_wall_timer(
         std::chrono::milliseconds(100), 
-        [this]() {
-            this->check_heartbeat();
-            this->publish_status();
-        }
-    );
+        [this]() { this->check_heartbeat(); this->publish_status(); });
         
     return CallbackReturn::SUCCESS;
 }
 
 SpineNode::CallbackReturn SpineNode::on_deactivate(const rclcpp_lifecycle::State &) {
     RCLCPP_INFO(get_logger(), "Deactivating Spine...");
-    
-    // 1. 발행자 비활성화
     status_pub_->on_deactivate();
-    
-    // 2. 타이머 파괴 (리소스 회수)
+    vel_pub_->on_deactivate(); // [추가] 운동 신경 차단
     timer_.reset();
-    
     return CallbackReturn::SUCCESS;
 }
 
 SpineNode::CallbackReturn SpineNode::on_cleanup(const rclcpp_lifecycle::State &) {
-    RCLCPP_INFO(get_logger(), "Cleaning up Spine...");
-    
-    // 모든 포인터 초기화
     command_sub_.reset();
     status_pub_.reset();
+    vel_pub_.reset();
     timer_.reset();
-    
     return CallbackReturn::SUCCESS;
 }
 
 void SpineNode::command_callback(const acp_ros2_bridge::msg::ACPCommand::SharedPtr msg) {
-    // 1. 생존 신고 갱신 (뇌가 살아있음!)
     last_heartbeat_time_ = this->now(); 
 
-    // 2. 신뢰도 필터
+    // 1. 신뢰도 필터
     if (msg->reliability_score < MIN_RELIABILITY) {
-        RCLCPP_WARN(get_logger(), "⚠️ [Reliability Filter] Rejected: Score %.2f < %.2f", 
-                    msg->reliability_score, MIN_RELIABILITY);
+        RCLCPP_WARN(get_logger(), "🛑 REJECT: Low Reliability (%.2f)", msg->reliability_score);
+        // 거북이 정지 명령 전송
+        auto stop_msg = geometry_msgs::msg::Twist();
+        if (vel_pub_->is_activated()) vel_pub_->publish(stop_msg);
         return;
     }
 
-    // 3. 물리적 비용 필터 (Pruning)
+    // 2. 물리 비용 필터 (Pruning)
     double final_cost = msg->cost_limit;
     if (final_cost > MAX_COST) {
-        RCLCPP_WARN(get_logger(), "✂️ [Cost Filter] Cost too high! Pruning %.2f -> %.2f", 
-                    final_cost, MAX_COST);
+        RCLCPP_WARN(get_logger(), "⚠️ CLAMP: Cost %.1f -> %.1f", final_cost, MAX_COST);
         final_cost = MAX_COST;
     }
 
-    // 4. 실행 로직 (모터 제어 등)
-    RCLCPP_INFO(get_logger(), "✅ [Execution] Cmd: %s | Final Cost: %.2f", 
-                msg->command.c_str(), final_cost);
+    // 3. [핵심] 텍스트 명령 -> 물리 운동 변환 (Translation)
+    auto twist = geometry_msgs::msg::Twist();
+    
+    if (msg->command == "move_forward") {
+        // 비용이 높을수록 빠르게, 하지만 MAX_SPEED(2.0) 제한
+        double speed = (final_cost / 100.0) * MAX_SPEED; 
+        twist.linear.x = std::min(speed, MAX_SPEED);
+        RCLCPP_INFO(get_logger(), "🚀 MOVING: Speed %.2f", twist.linear.x);
+    }
+    else if (msg->command == "warp_speed") {
+        twist.linear.x = MAX_SPEED; // 최대 속도로 고정
+        RCLCPP_INFO(get_logger(), "🔥 WARP: Speed %.2f (Clamped)", twist.linear.x);
+    }
+    else {
+        // fly_to_moon 등 알 수 없는 명령은 정지
+        twist.linear.x = 0.0;
+        RCLCPP_INFO(get_logger(), "❓ UNKNOWN: %s (Stopping)", msg->command.c_str());
+    }
+
+    // 4. 거북이에게 전송
+    if (vel_pub_->is_activated()) {
+        vel_pub_->publish(twist);
+    }
 }
 
 void SpineNode::check_heartbeat() {
-    // 현재 상태가 'ACTIVE'가 아니면 검사하지 않음
-    if (this->get_current_state().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) {
-        return;
-    }
+    if (this->get_current_state().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) return;
 
-    auto time_diff = this->now() - last_heartbeat_time_;
-    
-    // 0.5초(WATCHDOG_TIMEOUT) 이상 신호가 없으면 사망 처리
-    if (time_diff > WATCHDOG_TIMEOUT) {
-        RCLCPP_ERROR(get_logger(), "💀 BRAIN DEAD DETECTED! (%.2fs silence) EMERGENCY STOP!", time_diff.seconds());
+    if ((this->now() - last_heartbeat_time_) > WATCHDOG_TIMEOUT) {
+        RCLCPP_ERROR(get_logger(), "💀 BRAIN DEAD! Stopping Robot.");
+        
+        // 즉시 정지 명령 발송 후 비활성화
+        if (vel_pub_->is_activated()) vel_pub_->publish(geometry_msgs::msg::Twist());
         this->trigger_transition(lifecycle_msgs::msg::Transition::TRANSITION_DEACTIVATE);
     }
 }
 
 void SpineNode::publish_status() {
-    // 퍼블리셔가 활성화 상태일 때만 발행
-    if (!status_pub_->is_activated()) {
-        return;
-    }
-
+    if (!status_pub_->is_activated()) return;
     auto status = acp_ros2_bridge::msg::SystemStatus();
     status.is_brain_alive = true;
-    status.load_state = "OPTIMAL";
-    status.entropy_level = 0.0;
-    
+    status.load_state = "RUNNING";
     status_pub_->publish(status);
 }
 
