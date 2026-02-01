@@ -32,7 +32,7 @@ class BrainNode(Node):
         elif dice > 0.8:
             return '{"action": "jump", "confidence": 0.5}'
         elif dice > 0.6:
-            return json.dumps({"action": "fly_to_mars", "confidence": 0.1, "estimated_cost": 500.0})
+            return json.dumps({"action": "fly_to_mars", "confidence": 0.8, "estimated_cost": 500.0})
         else:
             return json.dumps({"action": "move_forward", "confidence": random.uniform(0.8, 1.0), "estimated_cost": random.uniform(10.0, 50.0)})
 
